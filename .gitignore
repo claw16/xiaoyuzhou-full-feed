@@ -1,0 +1,16 @@
+# 依赖与构建
+node_modules/
+
+# Cloudflare / wrangler 本地密钥与产物
+.dev.vars
+.wrangler/
+wrangler.toml
+
+# 系统与编辑器
+.DS_Store
+*.log
+.idea/
+.vscode/
+
+# 规划文档（不进开源仓库）
+PLAN.md

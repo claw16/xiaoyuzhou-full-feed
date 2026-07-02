@@ -1,0 +1,21 @@
+# 进阶用户模板：用 wrangler CLI 部署，并通过环境变量配置（优先于 worker.js 配置区）。
+# 使用方式：
+#   1. 复制为 wrangler.toml（wrangler.toml 已在 .gitignore 中，不会被提交）
+#   2. 改下面的 name 与 [vars]
+#   3. npx wrangler deploy
+#
+# 小白无需用到本文件：直接在 Cloudflare 网页后台粘贴 worker.js 即可。
+
+name = "xyz-shownotes-proxy"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[vars]
+# 你的小宇宙 RSS 地址（形如 https://feed.xyzfm.space/xxxxxxxx）
+FEED_URL = "https://feed.xyzfm.space/xxxxxxxx"
+# 完整简介缓存时长（小时），可选，默认 12
+CACHE_HOURS = "12"
+
+# REFRESH_SECRET 属于机密，不要写在这里（会进版本库）。
+# 用命令行设置为加密 secret：
+#   npx wrangler secret put REFRESH_SECRET
