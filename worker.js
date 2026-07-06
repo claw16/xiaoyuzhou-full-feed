@@ -11,6 +11,12 @@ const CONFIG = {
   FEED_URL: "",        // 必填：你的小宇宙 RSS 地址（形如 https://feed.xyzfm.space/xxxxxxxx）
   CACHE_HOURS: 12,     // 可选：完整简介的缓存时长（小时）
   REFRESH_SECRET: "",  // 可选：留空则关闭 /refresh 手动刷新功能
+  // 可选：给【含图片的】单集简介顶部插一行提示（HTML 片段）。Apple Podcasts /
+  // Spotify 等平台不渲染简介里的 <img>，这行链接给听众一个看完整图文版的出口
+  // （顺带给你的小宇宙节目页引流）。{url} 会被替换成该集小宇宙单集页地址。
+  // 留空 "" 则关闭。示例：
+  // TOP_NOTE: '<p>🖼️ 当前平台不显示配图？<a href="{url}">去小宇宙查看完整图文版 →</a></p>',
+  TOP_NOTE: "",
 };
 // ============ 配置区结束 ============
 
@@ -87,6 +93,20 @@ function extractDescriptionInner(itemXml) {
   return m ? m[1] : null;
 }
 
+// 在 item 内 <description> 和 <content:encoded> 两处 CDATA 内容的【开头】插入一段
+// HTML（noteHtml 需已过 cdataSafe）。正文其余字节不动。
+function prependCdataBodies(itemXml, noteHtml) {
+  let out = itemXml.replace(
+    /(<description>\s*<!\[CDATA\[)([\s\S]*?)(\]\]>\s*<\/description>)/,
+    (_m, a, body, b) => a + noteHtml + body + b
+  );
+  out = out.replace(
+    /(<content:encoded>\s*<!\[CDATA\[)([\s\S]*?)(\]\]>\s*<\/content:encoded>)/,
+    (_m, a, body, b) => a + noteHtml + body + b
+  );
+  return out;
+}
+
 // 把 item 内 <description> 和 <content:encoded> 两处 CDATA 的内容替换为 fullHtml。
 // 原则：只改这两处，其余字节原样透传，不重新序列化文档。
 function replaceCdataBodies(itemXml, fullHtml) {
@@ -106,7 +126,9 @@ function replaceCdataBodies(itemXml, fullHtml) {
 //
 // resolveFn(episodeId, truncatedInner) => Promise<string|null>
 //   返回完整 shownotes HTML，或 null（抓取失败 → 该集保留截断版）。
-export async function rebuildFeed(xml, resolveFn) {
+// opts.topNote：可选 HTML 片段，插到【含 <img> 的】单集简介开头，{url} 替换为
+//   该集小宇宙单集页地址（见 CONFIG.TOP_NOTE 说明）。
+export async function rebuildFeed(xml, resolveFn, opts = {}) {
   // 按 <item>...</item> 切分。用 split 保留 item 之间与前后的所有原始字节。
   const itemRe = /<item>[\s\S]*?<\/item>/g;
 
@@ -146,8 +168,23 @@ export async function rebuildFeed(xml, resolveFn) {
     )
   );
 
+  // 可选：给含图片的集在简介开头插入提示链接（修复完成后基于最终正文判断）。
+  const topNote = opts && opts.topNote ? String(opts.topNote) : "";
+  const noted = !topNote
+    ? cleaned
+    : cleaned.map((itemXml) => {
+        const inner = extractDescriptionInner(itemXml);
+        if (!inner || !inner.includes("<img")) return itemXml; // 无图不打扰
+        const episodeId = extractEpisodeId(itemXml);
+        if (!episodeId) return itemXml;
+        const url = `https://www.xiaoyuzhoufm.com/episode/${episodeId}`;
+        const note = cdataSafe(topNote.split("{url}").join(url));
+        if (inner.includes(note)) return itemXml; // 幂等：已有则不重复插
+        return prependCdataBodies(itemXml, note);
+      });
+
   return segments
-    .map((seg) => (seg.type === "text" ? seg.value : cleaned[seg.index]))
+    .map((seg) => (seg.type === "text" ? seg.value : noted[seg.index]))
     .join("");
 }
 
@@ -183,6 +220,7 @@ function getConfig(env) {
     FEED_URL: (env && env.FEED_URL) || CONFIG.FEED_URL,
     CACHE_HOURS: Number((env && env.CACHE_HOURS) || CONFIG.CACHE_HOURS) || 12,
     REFRESH_SECRET: (env && env.REFRESH_SECRET) || CONFIG.REFRESH_SECRET,
+    TOP_NOTE: (env && env.TOP_NOTE) || CONFIG.TOP_NOTE,
   };
 }
 
@@ -275,7 +313,7 @@ async function handleFeed(cfg, cache) {
 
   const version = await getCacheVersion(cache);
   const resolver = makeResolver(cache, cfg, version);
-  const fixed = await rebuildFeed(xml, resolver);
+  const fixed = await rebuildFeed(xml, resolver, { topNote: cfg.TOP_NOTE });
 
   // 存一份最近成功输出，供上游故障时回退。
   await cache.put(

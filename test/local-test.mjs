@@ -293,8 +293,31 @@ async function main() {
     `cdataSafe 将裸 ]]> 转义为 ]]]]><![CDATA[>`
   );
   // 用 evil resolver 替换后验证 XML 合法且原文可还原。
+  // 注：替换只对「截断集」发生。若上游此刻没有截断集（例如平台放开了截断），
+  // 就人工把第一个 item 的两处 CDATA 换成含截断标记的文本，保证注入路径被执行。
   const evilResolver = async () => evilFull;
-  const evilXml = await rebuildFeed(originalXml, evilResolver);
+  let evilBase = originalXml;
+  if (truncatedIdx.length === 0) {
+    const fakeTruncated = `被截断的简介……${TRUNCATION_MARK}`;
+    let replacedFirst = false;
+    evilBase = originalXml.replace(
+      /<item>[\s\S]*?<\/item>/,
+      (item) => {
+        replacedFirst = true;
+        return item
+          .replace(
+            /(<description>\s*<!\[CDATA\[)[\s\S]*?(\]\]>\s*<\/description>)/,
+            (_m, a, b) => a + fakeTruncated + b
+          )
+          .replace(
+            /(<content:encoded>\s*<!\[CDATA\[)[\s\S]*?(\]\]>\s*<\/content:encoded>)/,
+            (_m, a, b) => a + fakeTruncated + b
+          );
+      }
+    );
+    console.log(`  （上游当前无截断集，已人工构造 1 个含标记的 item 用于注入测试：${replacedFirst ? "成功" : "失败"}）`);
+  }
+  const evilXml = await rebuildFeed(evilBase, evilResolver);
   const evilLint = xmllintOk(evilXml);
   const evilValid = evilLint.tool === "xmllint" ? evilLint.ok : manualXmlCheck(evilXml);
   assert(evilValid, `注入 ]]> 后输出 XML 仍合法（CDATA 已安全转义）`);
@@ -305,6 +328,46 @@ async function main() {
   const roundTrip = extractDescriptionInner(firstEvilItem);
   const restored = (roundTrip || "").split("]]]]><![CDATA[>").join("]]>");
   assert(restored === evilFull, `CDATA 转义可无损还原原始含 ]]> 内容`);
+
+  // ---- 断言 7：TOP_NOTE 顶部提示链接 ----
+  console.log("\n断言 7：TOP_NOTE——只给含图片的集插入，{url} 正确替换，两处 CDATA 同步");
+  const NOTE_TPL = '<p>🖼️ 当前平台不显示配图？<a href="{url}">去小宇宙查看完整图文版 →</a></p>';
+  const notedXml = await rebuildFeed(originalXml, resolver, { topNote: NOTE_TPL });
+  const notedItems = splitItems(notedXml);
+  let noteOk = true;
+  let withImg = 0;
+  let withoutImg = 0;
+  for (let i = 0; i < notedItems.length; i++) {
+    const d = extractDescriptionInner(notedItems[i]) || "";
+    const c = getContentEncodedInner(notedItems[i]);
+    const id = extractEpisodeId(notedItems[i]);
+    const expected = NOTE_TPL.split("{url}").join(`https://www.xiaoyuzhoufm.com/episode/${id}`);
+    const hasImg = d.includes("<img");
+    if (hasImg) {
+      withImg++;
+      if (!d.startsWith(expected)) { noteOk = false; console.log(`    集#${i} 含图但开头缺提示`); }
+      if (c !== null && !c.startsWith(expected)) { noteOk = false; console.log(`    集#${i} content:encoded 缺提示`); }
+    } else {
+      withoutImg++;
+      if (d.includes("去小宇宙查看完整图文版")) { noteOk = false; console.log(`    集#${i} 无图却被插入提示`); }
+    }
+  }
+  console.log(`  含图集：${withImg}，无图集：${withoutImg}`);
+  assert(noteOk, `含图集开头有提示（description 与 content:encoded 一致），无图集不打扰`);
+  const notedLint = xmllintOk(notedXml);
+  assert(
+    notedLint.tool === "xmllint" ? notedLint.ok : manualXmlCheck(notedXml),
+    `TOP_NOTE 输出 XML 仍合法`
+  );
+  const notedEnclosures = getEnclosures(notedXml);
+  assert(
+    origEnclosures.length === notedEnclosures.length &&
+      origEnclosures.every((e, i) => e === notedEnclosures[i]),
+    `TOP_NOTE 模式下 enclosure 仍逐字节相同`
+  );
+  // 关闭时（不传 opts）完全不影响输出——与断言 4 已验证的 fixedXml 相同路径。
+  const offXml = await rebuildFeed(originalXml, resolver);
+  assert(!offXml.includes("去小宇宙查看完整图文版"), `TOP_NOTE 留空时输出不含提示`);
 
   // ---- 汇总 ----
   console.log(`\n========================================`);

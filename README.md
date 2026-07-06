@@ -31,6 +31,7 @@
      FEED_URL: "https://feed.xyzfm.space/xxxxxxxx",  // ← 改成你自己的地址
      CACHE_HOURS: 12,
      REFRESH_SECRET: "",
+     TOP_NOTE: "",  // 可选功能，见「进阶用法」
    };
    ```
    > 不知道自己的 RSS 地址？在小宇宙创作者后台的分发/RSS 设置里能找到，通常形如 `https://feed.xyzfm.space/xxxxxxxx`。
@@ -60,11 +61,21 @@
 
 ## 三、进阶用法
 
+### 给含图片的单集加「去小宇宙看完整图文版」链接（`TOP_NOTE`）
+Apple Podcasts 和 Spotify **不渲染**简介里的图片（`<img>` 会被平台客户端剥掉，这是平台策略，任何代理都无法绕过）。如果你的 shownotes 里有配图，可以打开这个可选功能：代理会在**含图片的**单集简介顶部插入一行你自定义的提示链接，把想看图的听众引导回小宇宙单集页（顺带引流）。没有图片的单集不会被打扰。
+
+在配置区把 `TOP_NOTE` 设为一段 HTML，其中 `{url}` 会自动替换成该集的小宇宙单集页地址：
+```js
+TOP_NOTE: '<p>🖼️ 当前平台不显示配图？<a href="{url}">去小宇宙查看完整图文版 →</a></p>',
+```
+留空 `""` 即关闭（默认关闭）。支持图片的泛用客户端（如 Pocket Casts）会同时显示图片和这行链接，无碍观感。
+
 ### 用环境变量配置（可不改代码）
 `worker.js` 里的配置区常量可被环境变量覆盖，优先级：**环境变量 > 配置区**。在 Cloudflare 后台 Worker 的 **Settings → Variables** 里加：
 - `FEED_URL`：你的小宇宙 RSS 地址
 - `CACHE_HOURS`：缓存时长（小时），可选
 - `REFRESH_SECRET`：手动刷新口令，可选（建议存为加密 Secret）
+- `TOP_NOTE`：含图单集顶部的提示链接 HTML，可选（见上一节）
 
 ### 用 wrangler 命令行部署
 参见 [`wrangler.toml.example`](./wrangler.toml.example)。复制为 `wrangler.toml`、改好 `FEED_URL`，然后 `npx wrangler deploy`。
